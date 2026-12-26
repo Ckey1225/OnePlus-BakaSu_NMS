@@ -1359,7 +1359,7 @@ runs:
             END{ flush() }
           ' "$FENGCHI_PATCH" > "$FENGCHI_PATCH_FIXED"
           FENGCHI_PATCH="$FENGCHI_PATCH_FIXED"
-          if ! patch -p1 --fuzz=2 < "$FENGCHI_PATCH"; then
+          if ! patch -p1 --fuzz=2 -s < "$FENGCHI_PATCH"; then
             echo "::warning::hmbird fengchi patch did not apply cleanly. Applying compatibility fallbacks."
             if [ -f kernel/fork.c.rej ] && grep -Fq 'sched_ext_free(tsk);' kernel/fork.c.rej; then
               sched_ext_free_count=$(grep -cFx $'\tsched_ext_free(tsk);' kernel/fork.c || true)
@@ -1380,14 +1380,14 @@ runs:
             find . -name "*.rej" -delete 2>/dev/null || true
           fi
           dos2unix "$KERNEL_PATCHES_FOLDER/oneplus/hmbird/overwriter.patch"
-          if ! patch -p1 --fuzz=2 < "$KERNEL_PATCHES_FOLDER/oneplus/hmbird/overwriter.patch"; then
+          if ! patch -p1 --fuzz=2 -s < "$KERNEL_PATCHES_FOLDER/oneplus/hmbird/overwriter.patch"; then
             echo "::warning::hmbird overwriter patch did not apply cleanly. Continuing without it."
             find . -name "*.rej" -exec echo "=== {} ===" \; -exec cat {} \;
             find . -name "*.rej" -delete 2>/dev/null || true
           fi
           chmod +x ./drivers/of/overwriter/overwrite_configs/convert_configs.sh 2>/dev/null || true
           dos2unix "$KERNEL_PATCHES_FOLDER/oneplus/hmbird/hmbird_config.patch"
-          if ! patch -p1 --fuzz=2 < "$KERNEL_PATCHES_FOLDER/oneplus/hmbird/hmbird_config.patch"; then
+          if ! patch -p1 --fuzz=2 -s < "$KERNEL_PATCHES_FOLDER/oneplus/hmbird/hmbird_config.patch"; then
             echo "::warning::hmbird config patch did not apply cleanly. Continuing without it."
             find . -name "*.rej" -exec echo "=== {} ===" \; -exec cat {} \;
             find . -name "*.rej" -delete 2>/dev/null || true
@@ -1415,7 +1415,7 @@ runs:
             echo "::error::Fix_Screen_Flickering.patch not found"
             exit 1
           fi
-          patch -p1 -F3 --no-backup-if-mismatch < "$PATCH_FILE"
+          patch -p1 -F3 -s --no-backup-if-mismatch < "$PATCH_FILE"
           grep -q "encoder_clones_explicit" include/drm/drm_mode_config.h
           echo "✅ Screen flickering fix applied"
         else
@@ -2343,7 +2343,7 @@ runs:
         if patch -p1 -R --dry-run -s -f -F0 < "$GITHUB_WORKSPACE/patches/common/Fix_Suspend_Wakeup.patch" >/dev/null 2>&1; then
           echo "Suspend wakeup filter patch already applied"
         else
-          patch -p1 -F0 --no-backup-if-mismatch < "$GITHUB_WORKSPACE/patches/common/Fix_Suspend_Wakeup.patch"
+          patch -p1 -F0 -s --no-backup-if-mismatch < "$GITHUB_WORKSPACE/patches/common/Fix_Suspend_Wakeup.patch"
         fi
         grep -q "wusf_is_filtered" drivers/base/power/wakeup.c
         echo "::endgroup::"
@@ -2742,7 +2742,11 @@ runs:
           TARGETS=(Image)
           # inte.ko is an external module: it needs the modules stage (Module.symvers, module.lds)
           if [ "$KERNEL_VER" == "6.12" ]; then TARGETS+=(modules); fi
-          stdbuf -oL -eL make LD="$COMMON_KERNEL_FOLDER/ld-wrapper" HOSTLD="$COMMON_KERNEL_FOLDER/ld-wrapper" -j"$(nproc --all)" O="$OUT" KCFLAGS="$KCFLAGS" KCPPFLAGS="$KCPPFLAGS" "${AFDO_ARGS[@]}" "${TARGETS[@]}" 2>&1 | tee build.log
+          set +e
+          stdbuf -oL -eL make LD="$COMMON_KERNEL_FOLDER/ld-wrapper" HOSTLD="$COMMON_KERNEL_FOLDER/ld-wrapper" -j"$(nproc --all)" O="$OUT" KCFLAGS="$KCFLAGS" KCPPFLAGS="$KCPPFLAGS" "${AFDO_ARGS[@]}" "${TARGETS[@]}" 2>&1 | tee build.log | stdbuf -oL grep --line-buffered -E '(^| )(LD|AR|AS|GEN|CHK|UPD|CALL|HOSTCC|HOSTLD|INSTALL|Image|vmlinux)|error:|Error|warning:|WARNING:|FAILED|\*\*\*'
+          build_rc=${PIPESTATUS[0]}
+          set -e
+          [ "$build_rc" -eq 0 ] || exit "$build_rc"
         fi
         
         REAL_CONFIG="$OUT/.config"
@@ -3291,12 +3295,7 @@ runs:
           echo "| **Compiler** | \`${CLANG_VERSION:-unknown}\` |"
           echo "| **Artifact Name** | \`${{ env.ZIP_NAME }}\` |"
           echo "| **AnyKernel3 SHA256** | \`${{ steps.create_zip.outputs.zip_sha256 }}\` |"
-          echo ""
-          echo "#### 📜 Build Log"
-          echo ""
-          echo '```'
-          if [ -f "$COMMON_KERNEL_FOLDER/build.log" ]; then tail -n 60 "$COMMON_KERNEL_FOLDER/build.log"; else echo "(no build.log)"; fi
-          echo '```'
+          echo "| **Build Log** | \`Ckeykernel-build-log_${OP_MODEL}_${OP_OS_VERSION}_${KERNEL_FULL_VER}\` |"
           echo ""
           echo "</details>"
         } >> "$GITHUB_STEP_SUMMARY"
