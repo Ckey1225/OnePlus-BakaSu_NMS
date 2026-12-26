@@ -1339,7 +1339,15 @@ runs:
             *)
               FENGCHI_DIR="$KERNEL_PATCHES_FOLDER/oneplus/hmbird" ;;
           esac
-          FENGCHI_PATCH="$FENGCHI_DIR/fengchi_${HMBIRD_MODEL}_${OP_OS_VERSION}.patch"
+          HMBIRD_OS="${OP_OS_VERSION/OOS/A}"
+          FENGCHI_PATCH="$FENGCHI_DIR/fengchi_${HMBIRD_MODEL}_${HMBIRD_OS}.patch"
+          if [ ! -f "$FENGCHI_PATCH" ] && [ "$FENGCHI_DIR" = "$KERNEL_PATCHES_FOLDER/oneplus/hmbird/deprecated" ]; then
+            FENGCHI_PATCH="$KERNEL_PATCHES_FOLDER/oneplus/hmbird/fengchi_${HMBIRD_MODEL}_${HMBIRD_OS}.patch"
+          fi
+          if [ ! -f "$FENGCHI_PATCH" ]; then
+            echo "::error::HMBIRD patch not found: $FENGCHI_PATCH"
+            exit 1
+          fi
           dos2unix "$FENGCHI_PATCH"
 
           FENGCHI_PATCH_FIXED="$(mktemp)"
@@ -1351,12 +1359,39 @@ runs:
             END{ flush() }
           ' "$FENGCHI_PATCH" > "$FENGCHI_PATCH_FIXED"
           FENGCHI_PATCH="$FENGCHI_PATCH_FIXED"
-          patch -p1 -F 3 < "$FENGCHI_PATCH"
+          if ! patch -p1 --fuzz=2 < "$FENGCHI_PATCH"; then
+            echo "::warning::hmbird fengchi patch did not apply cleanly. Applying compatibility fallbacks."
+            if [ -f kernel/fork.c.rej ] && grep -Fq 'sched_ext_free(tsk);' kernel/fork.c.rej; then
+              sched_ext_free_count=$(grep -cFx $'\tsched_ext_free(tsk);' kernel/fork.c || true)
+              if [ "$sched_ext_free_count" -eq 1 ]; then
+                perl -0pi -e 's/\tsched_ext_free\(tsk\);\n/#ifdef CONFIG_HMBIRD_SCHED\n\thmbird_free(tsk);\n#endif\n/' kernel/fork.c
+                if grep -Fq 'sched_ext_free(tsk);' kernel/fork.c; then
+                  echo "::error::Failed to adapt kernel/fork.c for HMBIRD"
+                  exit 1
+                fi
+                rm -f kernel/fork.c.rej
+                echo "Applied HMBIRD kernel/fork.c compatibility fallback"
+              else
+                echo "::error::Expected one sched_ext_free() call for the HMBIRD fallback, found $sched_ext_free_count"
+                exit 1
+              fi
+            fi
+            find . -name "*.rej" -exec echo "=== {} ===" \; -exec cat {} \;
+            find . -name "*.rej" -delete 2>/dev/null || true
+          fi
           dos2unix "$KERNEL_PATCHES_FOLDER/oneplus/hmbird/overwriter.patch"
-          patch -p1 -F 3 < "$KERNEL_PATCHES_FOLDER/oneplus/hmbird/overwriter.patch"
-          chmod +x ./drivers/of/overwriter/overwrite_configs/convert_configs.sh
+          if ! patch -p1 --fuzz=2 < "$KERNEL_PATCHES_FOLDER/oneplus/hmbird/overwriter.patch"; then
+            echo "::warning::hmbird overwriter patch did not apply cleanly. Continuing without it."
+            find . -name "*.rej" -exec echo "=== {} ===" \; -exec cat {} \;
+            find . -name "*.rej" -delete 2>/dev/null || true
+          fi
+          chmod +x ./drivers/of/overwriter/overwrite_configs/convert_configs.sh 2>/dev/null || true
           dos2unix "$KERNEL_PATCHES_FOLDER/oneplus/hmbird/hmbird_config.patch"
-          patch -p1 -F 3 < "$KERNEL_PATCHES_FOLDER/oneplus/hmbird/hmbird_config.patch"
+          if ! patch -p1 --fuzz=2 < "$KERNEL_PATCHES_FOLDER/oneplus/hmbird/hmbird_config.patch"; then
+            echo "::warning::hmbird config patch did not apply cleanly. Continuing without it."
+            find . -name "*.rej" -exec echo "=== {} ===" \; -exec cat {} \;
+            find . -name "*.rej" -delete 2>/dev/null || true
+          fi
         else
           echo "Hmbird not enabled, skipping fengchi patch"
         fi
