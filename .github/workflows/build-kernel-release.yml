@@ -1,4 +1,4 @@
-name: Build and Release OnePlus Kernels
+name: 编译并发布一加内核
 
 run-name: >-
   ${{ github.event.inputs.op_target_model != '' && github.event.inputs.op_target_model || github.event.inputs.op_model }}
@@ -19,12 +19,12 @@ on:
   workflow_dispatch:
     inputs:
       make_release:
-        description: 'Do you want to create a release?'
+        description: '是否创建 GitHub Release（false 只上传 Actions 产物）'
         required: true
         type: boolean
         default: false
       op_model:
-        description: 'Select the OnePlus kernels to build'
+        description: '选择要编译的一加内核系列'
         required: true
         type: choice
         options:
@@ -36,96 +36,96 @@ on:
           - android12-5.10
         default: All
       op_target_model:
-        description: 'Optional exact/prefix model, or a comma-separated list: OP12, OP13-CPH, OP-NORD-4, OP12-6.1.118. Case-sensitive. Empty = all.'
+        description: '可选：指定机型名/前缀，逗号分隔，例如 OP-ACE-5-PRO；留空表示该系列全部机型（区分大小写）'
         required: false
         type: string
         default: ''
       same_firmware_kernels:
-        description: 'Also build the newer kernels made for a selected config''s firmware: OP-SNAPDRAGON-6.12.69 adds its 6.12.81 and 6.12.92. Untick to build the target alone.'
+        description: '是否同时编译所选配置同固件的新版内核（如 OP-SNAPDRAGON-6.12.69 会附带 6.12.81/6.12.92）；只编目标内核请取消勾选'
         required: false
         type: boolean
         default: true
       ksu_options:
-        description: 'Enter BakaSU build json. hash = pinned (the commit in .github/pins.json), or any branch, tag or sha in Baka-SU/BakaSU.'
+        description: 'BakaSU 构建 JSON：hash 可填 pinned（使用 .github/pins.json 锁定提交）、分支、tag 或 SHA'
         required: true
         type: string
         default: '[{"type":"BAKASU","hash":"pinned"}]'
       optimize_level:
-        description: "Compiler optimization level"
+        description: '编译优化级别'
         required: true
         type: choice
         options: [O2, O3]
         default: O2
       enable_mlgo:
-        description: 'MLGO (ML-guided register allocation). ON by default; compile-time flag on targets.'
+        description: '启用 MLGO（机器学习引导寄存器分配），默认开启'
         required: false
         type: boolean
         default: true
       enable_afdo:
-        description: 'AutoFDO (AOSP profile-guided codegen). ON by default.'
+        description: '启用 AutoFDO（AOSP profile 引导优化），默认开启'
         required: false
         type: boolean
         default: true
       build_timestamp:
-        description: 'Custom kernel build timestamp for uname -a, applied to EVERY device (e.g. "Fri Dec 5 02:05:55 UTC 2025"). Leave empty to use each model''s own stock timestamp from its config (ktimestamp), falling back to the current time.'
+        description: '自定义 uname -a 的编译时间（例如 Fri Dec 5 02:05:55 UTC 2025），对所有机型生效；留空则使用各机型配置里的原厂时间戳'
         type: string
         default: ''
       mirror_toolchains:
-        description: 'Force toolchain sync before build — REQUIRED on the first run to populate the toolchain cache (auto-on for releases; ~99% of later test runs do not need it)'
+        description: '强制先同步工具链缓存；首次运行必须开启（Release 会自动开启），之后通常不需要'
         required: false
         type: boolean
         default: false
       clean_build:
-        description: 'Clean build (no ccache)'
+        description: '干净编译（不使用 ccache）'
         type: boolean
         default: false
       debug:
-        description: 'Enable debug mode: dumping debug related artifacts and show some debug logs'
+        description: '调试模式：输出调试日志和调试产物'
         required: false
         type: boolean
         default: false
       rekernel_module:
-        description: 'Also build Re-Kernel as a KSU module (ReKernel_<device>_*.zip) and attach it to the release. Only does something with an app freezer such as NoActive or Freezeit.'
+        description: '额外编译 Re-Kernel 的 KSU 模块 zip，配合 NoActive/Freezeit 等应用冻结工具使用'
         required: false
         type: boolean
         default: false
       enable_adios:
-        description: 'Enable ADIOS I/O scheduler support (5.10/5.15/6.1/6.6/6.12 kernels)'
+        description: '启用 ADIOS I/O 调度器支持（5.10/5.15/6.1/6.6/6.12）'
         required: false
         type: boolean
         default: true
       enable_bore:
-        description: 'Apply the KMI-safe BORE scheduler (6.12/6.6/6.1/5.15/5.10). ON by default.'
+        description: '应用 KMI 安全的 BORE CPU 调度器补丁（6.12/6.6/6.1/5.15/5.10），默认开启'
         required: false
         type: boolean
         default: true
       bore_default_on:
-        description: 'Start BORE active (sched_bore=1). ON by default.'
+        description: '启动时默认启用 BORE（sched_bore=1），默认开启'
         required: false
         type: boolean
         default: true
       susfs_ref:
-        description: 'simonpunk/susfs4ksu ref to patch SUSFS into every kernel. pinned = the per-branch commits in .github/pins.json, auto = the tip of the gki branch matching each device, a branch/tag/40-char SHA picks one, off (also none or -1) = build without SUSFS. Resolved to one commit per branch before any job starts.'
+        description: 'SUSFS 补丁版本：pinned=使用 .github/pins.json 锁定提交；auto=跟随对应 gki 分支最新；也可填分支/tag/40 位 SHA；off/none/-1=不打 SUSFS'
         required: false
         type: string
         default: pinned
       nomount_ref:
-        description: 'NoMount-Suite branch/ref for the Prism engine src + patches (default main; set a branch to validate it before it is released). The engine ships inside the Suite repo, under hookless/.'
+        description: 'NoMount-Suite 分支/ref（默认 main；可填分支用于发布前验证）'
         required: false
         type: string
         default: main
       enable_vpnhide:
-        description: 'Patch the VPNHide in-tree backend into this build (off by default). Needs soranerai''s daemon + LSPosed app on the phone to hide anything, and adds a fixed /dev/vpnhide_ctrl node any app can stat. Refused on a release run -- set "vpnhide": true in the device configs instead, so the release notes can report it per device.'
+        description: '打入 VPNHide 内核后端（默认关闭）；需要手机端配套 daemon 和 LSPosed 模块才有效，且会新增 /dev/vpnhide_ctrl 节点'
         required: false
         type: boolean
         default: false
       vpnhide_ref:
-        description: 'soranerai/vpnhide_next_backend ref for the in-tree VPNHide backend. pinned = the commit in .github/pins.json (default, so a rebuild patches in the same revision), or any branch, tag or 40-char sha. Pins the revision only; it does not enable anything.'
+        description: 'VPNHide 后端 ref：pinned=使用 .github/pins.json 锁定提交，也可填分支/tag/40 位 SHA；只固定版本，不代表启用'
         required: false
         type: string
         default: pinned
       patches_ref:
-        description: 'kernel_patches branch/ref for the _ghost/_hook/_pathhide cloaks and the apply script (default main; set a branch to validate before merge)'
+        description: 'kernel_patches 分支/ref（默认 main），用于 ghost/hook/pathhide 等补丁'
         required: false
         type: string
         default: main
