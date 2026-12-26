@@ -44,7 +44,7 @@
 +	"IPA_CLIENT_APPS_LAN_CONS",
 +	"qrtr_ws_srv*",
 +};
-+static int wusf_count = 6;
++static int wusf_count = 2;
 +
 +static bool wusf_match_entry(const char *pattern, const char *name)
 +{

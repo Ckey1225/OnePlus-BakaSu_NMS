@@ -1399,6 +1399,30 @@ runs:
         echo "✅ Other patches applied"
         echo "::endgroup::"
 
+    - name: Apply Screen Flickering Fix (6.6.118)
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "::group::Apply screen flickering fix"
+        cd "$COMMON_KERNEL_FOLDER"
+        VERSION=$(awk -F'=' '/^VERSION[ \t]*=/ {gsub(/ /,"",$2); print $2}' Makefile)
+        PATCHLEVEL=$(awk -F'=' '/^PATCHLEVEL[ \t]*=/ {gsub(/ /,"",$2); print $2}' Makefile)
+        SUBLEVEL=$(awk -F'=' '/^SUBLEVEL[ \t]*=/ {gsub(/ /,"",$2); print $2}' Makefile)
+        echo "Kernel version: ${VERSION}.${PATCHLEVEL}.${SUBLEVEL}"
+        if [ "${VERSION}.${PATCHLEVEL}.${SUBLEVEL}" = "6.6.118" ]; then
+          PATCH_FILE="$GITHUB_WORKSPACE/patches/common/Fix_Screen_Flickering.patch"
+          if [ ! -f "$PATCH_FILE" ]; then
+            echo "::error::Fix_Screen_Flickering.patch not found"
+            exit 1
+          fi
+          patch -p1 -F3 --no-backup-if-mismatch < "$PATCH_FILE"
+          grep -q "encoder_clones_explicit" include/drm/drm_mode_config.h
+          echo "✅ Screen flickering fix applied"
+        else
+          echo "Kernel is not 6.6.118, skipping screen flickering fix"
+        fi
+        echo "::endgroup::"
+
     - name: Apply Optimisation Patches
       if: ${{ env.OP_OPT == 'true' }}
       shell: bash
