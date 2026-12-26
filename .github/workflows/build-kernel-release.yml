@@ -1,9 +1,9 @@
-name: 编译并发布一加内核
+name: Ckeykernel 内核构建
 
 run-name: >-
-  ${{ github.event.inputs.op_target_model != '' && github.event.inputs.op_target_model || github.event.inputs.op_model }}
-  • BAKASU
-  • ${{ github.event.inputs.build_timestamp != '' && github.event.inputs.build_timestamp || 'auto timestamp' }}
+  Ckeykernel
+  • ${{ github.event.inputs.op_target_model != '' && github.event.inputs.op_target_model || github.event.inputs.op_model }}
+  • ${{ github.event.inputs.ksu_type || 'BAKASU' }}
 
 permissions:
   contents: write
@@ -12,66 +12,77 @@ permissions:
 concurrency:
   group: >-
     ${{ github.workflow }}-${{ github.event.inputs.make_release == 'true' && 'release' || 'test' }}-${{ github.ref
-    }}-${{ github.event.inputs.nomount_ref }}-${{ github.event.inputs.op_target_model || github.event.inputs.op_model }}
+    }}-${{ github.event.inputs.op_target_model || github.event.inputs.op_model }}
   cancel-in-progress: ${{ github.event.inputs.make_release != 'true' }}
 
 on:
   workflow_dispatch:
     inputs:
-      make_release:
-        description: '是否创建 GitHub Release（false 只上传 Actions 产物）'
-        required: true
-        type: boolean
-        default: false
       op_model:
-        description: '选择要编译的一加内核系列'
+        description: '内核系列'
         required: true
         type: choice
         options:
-          - All
-          - android16-6.12
           - android15-6.6
+          - android16-6.12
           - android14-6.1
           - android13-5.15
           - android12-5.10
-        default: All
+          - All
+        default: android15-6.6
       op_target_model:
-        description: '可选：指定机型名/前缀，逗号分隔，例如 OP-ACE-5-PRO；留空表示该系列全部机型（区分大小写）'
-        required: false
-        type: string
-        default: ''
-      same_firmware_kernels:
-        description: '是否同时编译所选配置同固件的新版内核（如 OP-SNAPDRAGON-6.12.69 会附带 6.12.81/6.12.92）；只编目标内核请取消勾选'
-        required: false
-        type: boolean
-        default: true
-      ksu_options:
-        description: 'BakaSU 构建 JSON：hash 可填 pinned（使用 .github/pins.json 锁定提交）、分支、tag 或 SHA'
+        description: '机型'
         required: true
-        type: string
-        default: '[{"type":"BAKASU","hash":"pinned"}]'
+        type: choice
+        options:
+          - OP-ACE-5-PRO
+          - OP-ACE-5
+          - OP-ACE-6
+          - OP13
+          - OP15
+          - All
+        default: OP-ACE-5-PRO
+      ksu_type:
+        description: 'Root 管理器'
+        required: true
+        type: choice
+        options:
+          - BAKASU
+          - RSKSU
+        default: BAKASU
       optimize_level:
-        description: '编译优化级别'
+        description: '优化级别'
         required: true
         type: choice
         options: [O2, O3]
         default: O2
       enable_mlgo:
-        description: '启用 MLGO（机器学习引导寄存器分配），默认开启'
+        description: '启用 MLGO 优化'
         required: false
         type: boolean
         default: true
       enable_afdo:
-        description: '启用 AutoFDO（AOSP profile 引导优化），默认开启'
+        description: '启用 AutoFDO 优化'
         required: false
         type: boolean
         default: true
-      build_timestamp:
-        description: '自定义 uname -a 的编译时间（例如 Fri Dec 5 02:05:55 UTC 2025），对所有机型生效；留空则使用各机型配置里的原厂时间戳'
-        type: string
-        default: ''
-      mirror_toolchains:
-        description: '强制先同步工具链缓存；首次运行必须开启（Release 会自动开启），之后通常不需要'
+      enable_adios:
+        description: '启用 ADIOS I/O 调度器'
+        required: false
+        type: boolean
+        default: true
+      enable_bore:
+        description: '启用 BORE CPU 调度器'
+        required: false
+        type: boolean
+        default: true
+      enable_vpnhide:
+        description: '启用 VPNHide 内核后端（默认关闭）'
+        required: false
+        type: boolean
+        default: false
+      rekernel_module:
+        description: '额外编译 Re-Kernel 模块'
         required: false
         type: boolean
         default: false
@@ -80,55 +91,15 @@ on:
         type: boolean
         default: false
       debug:
-        description: '调试模式：输出调试日志和调试产物'
+        description: '调试模式（输出调试产物和日志）'
         required: false
         type: boolean
         default: false
-      rekernel_module:
-        description: '额外编译 Re-Kernel 的 KSU 模块 zip，配合 NoActive/Freezeit 等应用冻结工具使用'
-        required: false
+      make_release:
+        description: '创建 GitHub Release（不勾选只上传 Actions 产物）'
+        required: true
         type: boolean
         default: false
-      enable_adios:
-        description: '启用 ADIOS I/O 调度器支持（5.10/5.15/6.1/6.6/6.12）'
-        required: false
-        type: boolean
-        default: true
-      enable_bore:
-        description: '应用 KMI 安全的 BORE CPU 调度器补丁（6.12/6.6/6.1/5.15/5.10），默认开启'
-        required: false
-        type: boolean
-        default: true
-      bore_default_on:
-        description: '启动时默认启用 BORE（sched_bore=1），默认开启'
-        required: false
-        type: boolean
-        default: true
-      susfs_ref:
-        description: 'SUSFS 补丁版本：pinned=使用 .github/pins.json 锁定提交；auto=跟随对应 gki 分支最新；也可填分支/tag/40 位 SHA；off/none/-1=不打 SUSFS'
-        required: false
-        type: string
-        default: pinned
-      nomount_ref:
-        description: 'NoMount-Suite 分支/ref（默认 main；可填分支用于发布前验证）'
-        required: false
-        type: string
-        default: main
-      enable_vpnhide:
-        description: '打入 VPNHide 内核后端（默认关闭）；需要手机端配套 daemon 和 LSPosed 模块才有效，且会新增 /dev/vpnhide_ctrl 节点'
-        required: false
-        type: boolean
-        default: false
-      vpnhide_ref:
-        description: 'VPNHide 后端 ref：pinned=使用 .github/pins.json 锁定提交，也可填分支/tag/40 位 SHA；只固定版本，不代表启用'
-        required: false
-        type: string
-        default: pinned
-      patches_ref:
-        description: 'kernel_patches 分支/ref（默认 main），用于 ghost/hook/pathhide 等补丁'
-        required: false
-        type: string
-        default: main
 
 jobs:
   set-op-model:
@@ -156,16 +127,17 @@ jobs:
         id: set-matrix
         shell: bash
         env:
-          BUILD_TIMESTAMP_INPUT: ${{ github.event.inputs.build_timestamp }}
-          IN_PATCHES_REF: ${{ inputs.patches_ref }}
-          IN_NOMOUNT_REF: ${{ inputs.nomount_ref }}
+          BUILD_TIMESTAMP_INPUT: ''
+          IN_PATCHES_REF: main
+          IN_NOMOUNT_REF: main
         run: |
           set -euo pipefail
           echo "::group::Matrix generation"
           
           input="${{ github.event.inputs.op_model }}"
           target_model="${{ github.event.inputs.op_target_model }}"
-          ksu_options_raw='${{ github.event.inputs.ksu_options }}'
+          if [ "$target_model" = "All" ]; then target_model=""; fi
+          ksu_options_raw='[{"type":"${{ inputs.ksu_type }}","hash":"pinned"}]'
           if ! ksu_options_normalized=$(echo "$ksu_options_raw" | jq -c 'map(if .type then .type |= ascii_upcase | if .hash == null then .hash = "pinned" else . end else error("No type found") end)' 2>&1); then
             echo "::error::ksu_options validation failed: $ksu_options_normalized"
             exit 1
@@ -182,7 +154,7 @@ jobs:
           # VPNHide is pinned the same way as the root manager and SUSFS, so a
           # rebuild of a tag patches in the same backend revision. Resolved here,
           # once, before the matrix fans out -- not per device.
-          vpnhide_ref_in='${{ inputs.vpnhide_ref }}'
+          vpnhide_ref_in='pinned'
           vpnhide_sha=""
           if [ "$vpnhide_ref_in" = pinned ]; then
             vpnhide_sha="$(jq -r '.vpnhide.sha // empty' .github/pins.json)"
@@ -256,7 +228,7 @@ jobs:
             ')
             # A config whose stock_release is a selected config's own banner is made for
             # the same firmware (6.12.81/.92 report 6.12.69), so it rides along.
-            if [ "${{ github.event.inputs.same_firmware_kernels }}" != "false" ]; then
+            if false; then
               pool=$(jq -c "$jq_filter" matrix.json)
               expanded=$(jq -c --argjson pool "$pool" '
                 def sub_re: "-[0-9]+\\.[0-9]+\\.[0-9]+$";
@@ -417,13 +389,13 @@ jobs:
           echo "  ✅ NoMount version: $nomount_version"
 
           if [ "${{ inputs.make_release }}" = "true" ] && [ "$nomount_version" = "unknown" ]; then
-            echo "::error::Could not read NM_MODULE_VERSION from NoMount-Suite@${{ inputs.nomount_ref || 'main' }}. Cannot proceed with release."
+            echo "::error::Could not read NM_MODULE_VERSION from NoMount-Suite@main. Cannot proceed with release."
             exit 1
           fi
 
           echo "nomount_version=$nomount_version" >> "$GITHUB_OUTPUT"
 
-          SUSFS_REF='${{ inputs.susfs_ref }}'
+          SUSFS_REF='pinned'
           # An empty susfs_ref means no SUSFS, but a workflow_dispatch string
           # input that arrives empty is replaced by its declared default, so
           # that branch was unreachable from the UI and the API alike. Take an
@@ -517,7 +489,7 @@ jobs:
             ksu_display+="🔀 \`$ksu_type\`, \`$ksu_ref\` (\`${{ steps.set-matrix.outputs.ksu_resolved_hash }}\`)"
           fi
           
-          build_ts_input="${{ inputs.build_timestamp }}"
+          build_ts_input=""
           if [ -z "$build_ts_input" ]; then
             build_ts_display="⏱️ auto (current build time)"
           else
@@ -552,9 +524,9 @@ jobs:
             echo "| ⚙️ Optimization | \`${{ inputs.optimize_level }}\` |"
             echo "| 🧹 Clean build (no ccache) | ${{ inputs.clean_build && '✅' || '❌' }} |"
             echo "| 📦 Create release | ${{ inputs.make_release && '✅' || '❌' }} |"
-            echo "| 🔄 Toolchain sync | ${{ (inputs.mirror_toolchains || inputs.make_release) && '✅' || '❌' }}${{ (!inputs.mirror_toolchains && inputs.make_release) && ' · auto for release' || '' }} |"
+            echo "| 🔄 Toolchain sync | ${{ inputs.make_release && '✅ · auto for release' || '❌' }} |"
             echo "| 🧰 ADIOS | ${{ inputs.enable_adios && '✅' || '❌' }} |"
-            echo "| 🧠 BORE scheduler | ${{ inputs.enable_bore && '✅' || '❌' }}${{ inputs.enable_bore && (inputs.bore_default_on && ' · active at boot' || ' · dormant, /proc/sys/kernel/sched_bore') || '' }} |"
+            echo "| 🧠 BORE scheduler | ${{ inputs.enable_bore && '✅ · active at boot' || '❌' }} |"
             echo "| ⚡ Codegen | AutoFDO + MLGO applied automatically wherever the tree ships a profile and the toolchain carries the model |"
             echo "| 🛡️ CVE backports | ${cve_counts:+$cve_counts · }critical fixes from \`kernel_patches/common/cve/<kmi>\` @ \`$(cut -c1-12 <<<'${{ steps.set-matrix.outputs.patches_ref }}')\` · per-device result below |"
             echo "| 🕵️ VPNHide | ${{ inputs.enable_vpnhide && '✅ requested · kernel half only, needs the daemon + app' || '❌ · per-device `vpnhide` key only' }} |"
@@ -578,7 +550,7 @@ jobs:
 
   mirror_toolchain:
     needs: set-op-model
-    if: ${{ inputs.mirror_toolchains || inputs.make_release }}
+    if: ${{ inputs.make_release }}
     uses: ./.github/workflows/mirror-toolchains.yml
     secrets: inherit
 
@@ -783,18 +755,18 @@ jobs:
           optimize_level: ${{ inputs.optimize_level }}
           enable_mlgo: ${{ inputs.enable_mlgo }}
           enable_afdo: ${{ inputs.enable_afdo }}
-          build_timestamp: ${{ inputs.build_timestamp }}
+          build_timestamp: ''
           enable_adios: ${{ inputs.enable_adios }}
           rekernel_module: ${{ inputs.rekernel_module }}
           enable_bore: ${{ inputs.enable_bore }}
-          bore_default_on: ${{ inputs.bore_default_on }}
-          susfs_ref: ${{ matrix.susfs_sha || inputs.susfs_ref }}
+          bore_default_on: true
+          susfs_ref: ${{ matrix.susfs_sha || 'pinned' }}
           clean: ${{ inputs.clean_build }}
           debug: ${{ inputs.debug }}
           nomount_ref: ${{ needs.set-op-model.outputs.nomount_ref }}
           patches_ref: ${{ needs.set-op-model.outputs.patches_ref }}
           enable_vpnhide: ${{ inputs.enable_vpnhide }}
-          vpnhide_ref: ${{ needs.set-op-model.outputs.vpnhide_sha || inputs.vpnhide_ref }}
+          vpnhide_ref: ${{ needs.set-op-model.outputs.vpnhide_sha || 'pinned' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: 📊 Build statistics
@@ -1248,7 +1220,7 @@ jobs:
           RN_ENABLE_BORE: ${{ inputs.enable_bore }}
           RN_ENABLE_AFDO: ${{ inputs.enable_afdo }}
           RN_ENABLE_MLGO: ${{ inputs.enable_mlgo }}
-          RN_BORE_DEFAULT_ON: ${{ inputs.bore_default_on }}
+          RN_BORE_DEFAULT_ON: true
           RN_SUSFS_VERSION: ${{ needs.set-op-model.outputs.susfs_version }}
           RN_PATCHES_REF: ${{ needs.set-op-model.outputs.patches_ref }}
           RN_NOMOUNT_REF: ${{ needs.set-op-model.outputs.nomount_ref }}

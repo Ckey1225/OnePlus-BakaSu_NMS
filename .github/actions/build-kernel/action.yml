@@ -1170,7 +1170,7 @@ runs:
         {
           printf '%s\n' 'CONFIG_KSU=y'
           printf '%s\n' 'CONFIG_KSU_MULTI_MANAGER_SUPPORT=y'
-          printf 'CONFIG_KSU_FULL_NAME_FORMAT="%s-⚡Ultra⚡@BakaSU"\n' "${TAG_NAME}"
+          printf 'CONFIG_KSU_FULL_NAME_FORMAT="%s-⚡Ultra⚡@Ckeykernel"\n' "${TAG_NAME}"
         } >> "$DEFCONFIG"
 
         {
@@ -2727,8 +2727,8 @@ runs:
         set -o pipefail
         
         if [ "${{ inputs.debug }}" == "true" ]; then
-          make LD="$COMMON_KERNEL_FOLDER/ld-wrapper" HOSTLD="$COMMON_KERNEL_FOLDER/ld-wrapper" -j"$(nproc --all)" O="$OUT" KCFLAGS="$KCFLAGS" KCPPFLAGS="$KCPPFLAGS" "${AFDO_ARGS[@]}" Image modules 2>&1 | tee build.log
-          make LD="$COMMON_KERNEL_FOLDER/ld-wrapper" HOSTLD="$COMMON_KERNEL_FOLDER/ld-wrapper" -j"$(nproc --all)" O="$COMMON_KERNEL_FOLDER/out" KCFLAGS="$KCFLAGS" KCPPFLAGS="$KCPPFLAGS" INSTALL_MOD_PATH="$COMMON_KERNEL_FOLDER/out/install" "${AFDO_ARGS[@]}" modules_install 2>&1 | tee install.log
+          stdbuf -oL -eL make LD="$COMMON_KERNEL_FOLDER/ld-wrapper" HOSTLD="$COMMON_KERNEL_FOLDER/ld-wrapper" -j"$(nproc --all)" O="$OUT" KCFLAGS="$KCFLAGS" KCPPFLAGS="$KCPPFLAGS" "${AFDO_ARGS[@]}" Image modules 2>&1 | tee build.log
+          stdbuf -oL -eL make LD="$COMMON_KERNEL_FOLDER/ld-wrapper" HOSTLD="$COMMON_KERNEL_FOLDER/ld-wrapper" -j"$(nproc --all)" O="$COMMON_KERNEL_FOLDER/out" KCFLAGS="$KCFLAGS" KCPPFLAGS="$KCPPFLAGS" INSTALL_MOD_PATH="$COMMON_KERNEL_FOLDER/out/install" "${AFDO_ARGS[@]}" modules_install 2>&1 | tee install.log
           
           cp build.log "$DEBUG_ARTIFACTS_FOLDER/build.log"
           cp install.log "$DEBUG_ARTIFACTS_FOLDER/install.log"
@@ -2742,7 +2742,7 @@ runs:
           TARGETS=(Image)
           # inte.ko is an external module: it needs the modules stage (Module.symvers, module.lds)
           if [ "$KERNEL_VER" == "6.12" ]; then TARGETS+=(modules); fi
-          make LD="$COMMON_KERNEL_FOLDER/ld-wrapper" HOSTLD="$COMMON_KERNEL_FOLDER/ld-wrapper" -j"$(nproc --all)" O="$OUT" KCFLAGS="$KCFLAGS" KCPPFLAGS="$KCPPFLAGS" "${AFDO_ARGS[@]}" "${TARGETS[@]}" 2>&1 | tee build.log
+          stdbuf -oL -eL make LD="$COMMON_KERNEL_FOLDER/ld-wrapper" HOSTLD="$COMMON_KERNEL_FOLDER/ld-wrapper" -j"$(nproc --all)" O="$OUT" KCFLAGS="$KCFLAGS" KCPPFLAGS="$KCPPFLAGS" "${AFDO_ARGS[@]}" "${TARGETS[@]}" 2>&1 | tee build.log
         fi
         
         REAL_CONFIG="$OUT/.config"
@@ -3108,10 +3108,15 @@ runs:
         cd "$AK3_FOLDER"
         
         sed -i 's/do.check_boot_version=.*/do.check_boot_version=1/' anykernel.sh
+        if grep -q '^kernel.string=' anykernel.sh; then
+          sed -i 's/^kernel.string=.*/kernel.string=Ckeykernel/' anykernel.sh
+        else
+          echo 'kernel.string=Ckeykernel' >> anykernel.sh
+        fi
         
         
         ZIP_MODEL=$(echo "$OP_MODEL" | sed 's/-[0-9]\+\.[0-9]\+\.[0-9]\+$//')
-        ZIP_NAME="AK3_${ZIP_MODEL}_${KERNEL_FULL_VER}_${{ inputs.ksu_type }}_${KSUVER:-unknown}${NMVER:+_NMS_$NMVER}.zip"
+        ZIP_NAME="Ckeykernel_${ZIP_MODEL}_${KERNEL_FULL_VER}_${{ inputs.ksu_type }}_${KSUVER:-unknown}${NMVER:+_NMS_$NMVER}.zip"
         mkdir -p "$ARTIFACTS_FOLDER"
         
         echo "Creating flashable ZIP: $ZIP_NAME"
@@ -3287,8 +3292,24 @@ runs:
           echo "| **Artifact Name** | \`${{ env.ZIP_NAME }}\` |"
           echo "| **AnyKernel3 SHA256** | \`${{ steps.create_zip.outputs.zip_sha256 }}\` |"
           echo ""
+          echo "#### 📜 Build Log"
+          echo ""
+          echo '```'
+          if [ -f "$COMMON_KERNEL_FOLDER/build.log" ]; then tail -n 60 "$COMMON_KERNEL_FOLDER/build.log"; else echo "(no build.log)"; fi
+          echo '```'
+          echo ""
           echo "</details>"
         } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload Build Log
+      if: always() && !cancelled()
+      uses: actions/upload-artifact@v7
+      with:
+        name: "Ckeykernel-build-log_${{ env.OP_MODEL }}_${{ env.OP_OS_VERSION }}_${{ env.KERNEL_FULL_VER }}"
+        path: ${{ env.COMMON_KERNEL_FOLDER }}/build.log
+        if-no-files-found: warn
+        compression-level: 9
+        retention-days: 14
 
     - name: Upload Kernel Config
       if: ${{ always() && !cancelled() && inputs.debug == 'true' && env.REAL_CONFIG_FILE != '' }}

@@ -1,8 +1,8 @@
 <div align="center">
 
-# OnePlus · BakaSU · NMS · SUSFS
+# Ckeykernel
 
-Custom kernels for OnePlus phones and tablets: BakaSU root, SUSFS, the BORE and ADIOS schedulers, BBRv3 and critical CVE fixes. NoMount (NMS) is built in too, and stays off unless you install its module.
+Ckeykernel — custom kernels for OnePlus phones and tablets (based on OnePlus-BakaSu_NMS): BakaSU root, SUSFS, the BORE and ADIOS schedulers, BBRv3 and critical CVE fixes. NoMount (NMS) is built in too, and stays off unless you install its module.
 
 **English** | [简体中文](README_zh.md)
 
