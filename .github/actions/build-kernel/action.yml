@@ -2310,6 +2310,20 @@ runs:
         echo "✅ ADIOS I/O scheduler setup completed"
         echo "::endgroup::"
 
+    - name: Apply Suspend Wakeup Filter Patch
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "::group::Apply suspend wakeup filter patch"
+        cd "$COMMON_KERNEL_FOLDER"
+        if patch -p1 -R --dry-run -s -f -F0 < "$GITHUB_WORKSPACE/patches/common/Fix_Suspend_Wakeup.patch" >/dev/null 2>&1; then
+          echo "Suspend wakeup filter patch already applied"
+        else
+          patch -p1 -F0 --no-backup-if-mismatch < "$GITHUB_WORKSPACE/patches/common/Fix_Suspend_Wakeup.patch"
+        fi
+        grep -q "wusf_is_filtered" drivers/base/power/wakeup.c
+        echo "::endgroup::"
+
     - name: Build Kernel
       id: build_kernel_step
       shell: bash
