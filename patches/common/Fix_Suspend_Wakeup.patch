@@ -1,285 +1,136 @@
---- a/drivers/base/power/wakeup.c	2026-12-26 09:06:07.163819898 +0000
-+++ b/drivers/base/power/wakeup.c	2026-12-26 09:13:29.383819729 +0000
-@@ -17,6 +17,11 @@
+--- a/drivers/base/power/wakeup.c
++++ b/drivers/base/power/wakeup.c
+@@ -17,6 +17,7 @@
  #include <linux/pm_wakeirq.h>
  #include <linux/irq.h>
  #include <linux/irqdesc.h>
-+#include <linux/kobject.h>
-+#include <linux/kstrtox.h>
-+#include <linux/string.h>
-+#include <linux/sysfs.h>
-+#include <linux/uaccess.h>
++#include <linux/moduleparam.h>
  #include <linux/wakeup_reason.h>
  #include <trace/events/power.h>
  
-@@ -578,13 +583,265 @@
+@@ -578,13 +579,120 @@
  	trace_wakeup_source_activate(ws->name, cec);
  }
  
 +/*
-+ * Suspend wakeup source filter
++ * Wakeup source throttle for high-frequency IPA/rmnet/qrtr sources.
 + *
-+ * Some vendor wakeup sources (rmnet/IPA/qrtr) can get stuck in a state
-+ * where they fire thousands of times per hour and keep aborting suspend.
-+ * When a source matches this list it still accounts its events, but it is
-+ * no longer activated and does not abort or wake up the system.
++ * All sources in the list below share one cooldown window. The first event
++ * after the window is processed normally (activates the source and, if @hard,
++ * calls pm_system_wakeup()); events inside the window only update the
++ * event/wakeup counters and neither activate the source nor abort suspend.
++ * A source that is already active is always handled by the normal path.
 + *
 + * Runtime control:
-+ *   /sys/kernel/suspend_wakeup_filter/enabled      (RW, default 1)
-+ *   /sys/kernel/suspend_wakeup_filter/ignore_list  (RW, replaces list)
-+ *   /sys/kernel/suspend_wakeup_filter/add_ignore   (WO, appends entries)
-+ *
-+ * An entry ending in '*' or '%d' matches by prefix.
++ *   /sys/module/kernel/parameters/pm_wakeup_throttle_enable (default Y)
++ *   /sys/module/kernel/parameters/pm_wakeup_throttle_ms     (default 3000; 0 = off)
 + */
-+#define WUSF_MAX_ENTRIES	32
-+#define WUSF_NAME_LEN		64
++static bool pm_wakeup_throttle_enable = true;
++static unsigned int pm_wakeup_throttle_ms = 3000;
 +
-+static DEFINE_SPINLOCK(wusf_lock);
-+static bool wusf_enabled = true;
-+static char wusf_entries[WUSF_MAX_ENTRIES][WUSF_NAME_LEN] = {
++module_param(pm_wakeup_throttle_enable, bool, 0644);
++MODULE_PARM_DESC(pm_wakeup_throttle_enable,
++		 "Throttle high-frequency IPA/rmnet/qrtr wakeup sources");
++module_param(pm_wakeup_throttle_ms, uint, 0644);
++MODULE_PARM_DESC(pm_wakeup_throttle_ms,
++		 "Shared throttle window in ms (0 disables throttling)");
++
++static DEFINE_SPINLOCK(pm_wakeup_throttle_lock);
++static u64 pm_wakeup_throttle_last_ns;
++
++static const char *const pm_wakeup_throttle_names[] = {
 +	"rmnet_ctl",
-+	"IPA_CLIENT_APPS_WAN_LOW_LAT_CONS",
-+	"IPA_WS",
 +	"rmnet_ipa%d",
++	"IPA_CLIENT_APPS_WAN_LOW_LAT_CONS",
 +	"IPA_CLIENT_APPS_LAN_CONS",
++	"IPA_CLIENT_APPS_WAN_COAL_CONS",
++	"IPA_WS",
 +	"qrtr_ws_srv*",
 +};
-+static int wusf_count = 2;
 +
-+static bool wusf_match_entry(const char *pattern, const char *name)
++static bool pm_wakeup_throttle_match(const char *name)
 +{
-+	size_t len = strlen(pattern);
-+	bool prefix = false;
-+
-+	if (len && pattern[len - 1] == '*') {
-+		prefix = true;
-+		len--;
-+	} else if (len >= 2 && pattern[len - 2] == '%' &&
-+		   pattern[len - 1] == 'd') {
-+		prefix = true;
-+		len -= 2;
-+	}
-+
-+	if (prefix)
-+		return !strncmp(pattern, name, len);
-+	return !strcmp(pattern, name);
-+}
-+
-+static bool wusf_is_filtered(const struct wakeup_source *ws)
-+{
-+	unsigned long flags;
-+	bool filtered = false;
 +	int i;
 +
-+	if (!ws || !ws->name)
++	if (!name)
 +		return false;
 +
-+	spin_lock_irqsave(&wusf_lock, flags);
-+	if (wusf_enabled) {
-+		for (i = 0; i < wusf_count; i++) {
-+			if (wusf_match_entry(wusf_entries[i], ws->name)) {
-+				filtered = true;
-+				break;
-+			}
-+		}
-+	}
-+	spin_unlock_irqrestore(&wusf_lock, flags);
-+	return filtered;
-+}
++	for (i = 0; i < ARRAY_SIZE(pm_wakeup_throttle_names); i++) {
++		const char *pat = pm_wakeup_throttle_names[i];
++		size_t len = strlen(pat);
 +
-+static int wusf_parse_entries(const char *src, size_t len,
-+			      char (*dst)[WUSF_NAME_LEN], int max)
-+{
-+	char *kbuf, *p, *tok;
-+	int cnt = 0;
-+
-+	kbuf = kzalloc(len + 1, GFP_KERNEL);
-+	if (!kbuf)
-+		return -ENOMEM;
-+	memcpy(kbuf, src, len);
-+	kbuf[len] = '\0';
-+
-+	p = kbuf;
-+	while ((tok = strsep(&p, " \t\n\r,")) != NULL) {
-+		size_t tlen;
-+
-+		if (!*tok)
++		if (len >= 2 && pat[len - 2] == '%' && pat[len - 1] == 'd') {
++			len -= 2;
++		} else if (len && pat[len - 1] == '*') {
++			len--;
++		} else {
++			if (!strcmp(pat, name))
++				return true;
 +			continue;
-+		tlen = strlen(tok);
-+		if (tlen >= WUSF_NAME_LEN) {
-+			cnt = -EINVAL;
-+			goto out;
 +		}
-+		if (cnt >= max) {
-+			cnt = -ENOSPC;
-+			goto out;
-+		}
-+		strscpy(dst[cnt], tok, WUSF_NAME_LEN);
-+		cnt++;
++		if (!strncmp(pat, name, len))
++			return true;
 +	}
-+out:
-+	kfree(kbuf);
-+	return cnt;
++	return false;
 +}
 +
-+static ssize_t wusf_enabled_show(struct kobject *kobj,
-+				 struct kobj_attribute *attr, char *buf)
-+{
-+	return sysfs_emit(buf, "%d\n", READ_ONCE(wusf_enabled));
-+}
-+
-+static ssize_t wusf_enabled_store(struct kobject *kobj,
-+				  struct kobj_attribute *attr,
-+				  const char *buf, size_t count)
-+{
-+	bool val;
-+
-+	if (kstrtobool(buf, &val))
-+		return -EINVAL;
-+
-+	WRITE_ONCE(wusf_enabled, val);
-+	return count;
-+}
-+
-+static ssize_t wusf_ignore_list_show(struct kobject *kobj,
-+				     struct kobj_attribute *attr, char *buf)
++static bool pm_wakeup_throttle_allow(struct wakeup_source *ws)
 +{
 +	unsigned long flags;
-+	ssize_t len = 0;
-+	int i;
++	unsigned int ms;
++	u64 now, last, window_ns;
 +
-+	spin_lock_irqsave(&wusf_lock, flags);
-+	for (i = 0; i < wusf_count && len < PAGE_SIZE; i++)
-+		len += sysfs_emit_at(buf, len, "%s\n", wusf_entries[i]);
-+	spin_unlock_irqrestore(&wusf_lock, flags);
-+	return len;
++	if (!READ_ONCE(pm_wakeup_throttle_enable))
++		return true;
++
++	ms = READ_ONCE(pm_wakeup_throttle_ms);
++	if (!ms)
++		return true;
++
++	if (!pm_wakeup_throttle_match(ws->name))
++		return true;
++
++	/* Sources already active keep the original behavior. */
++	if (READ_ONCE(ws->active))
++		return true;
++
++	window_ns = (u64)ms * NSEC_PER_MSEC;
++	now = ktime_get_ns();
++
++	spin_lock_irqsave(&pm_wakeup_throttle_lock, flags);
++	last = pm_wakeup_throttle_last_ns;
++	if (last && (now - last) < window_ns) {
++		spin_unlock_irqrestore(&pm_wakeup_throttle_lock, flags);
++		return false;
++	}
++	pm_wakeup_throttle_last_ns = now;
++	spin_unlock_irqrestore(&pm_wakeup_throttle_lock, flags);
++	return true;
 +}
-+
-+static ssize_t wusf_ignore_list_store(struct kobject *kobj,
-+				      struct kobj_attribute *attr,
-+				      const char *buf, size_t count)
-+{
-+	char (*tmp)[WUSF_NAME_LEN];
-+	unsigned long flags;
-+	int cnt;
-+
-+	tmp = kcalloc(WUSF_MAX_ENTRIES, WUSF_NAME_LEN, GFP_KERNEL);
-+	if (!tmp)
-+		return -ENOMEM;
-+
-+	cnt = wusf_parse_entries(buf, count, tmp, WUSF_MAX_ENTRIES);
-+	if (cnt < 0) {
-+		kfree(tmp);
-+		return cnt;
-+	}
-+
-+	spin_lock_irqsave(&wusf_lock, flags);
-+	memcpy(wusf_entries, tmp, sizeof(wusf_entries));
-+	wusf_count = cnt;
-+	spin_unlock_irqrestore(&wusf_lock, flags);
-+
-+	kfree(tmp);
-+	return count;
-+}
-+
-+static ssize_t wusf_add_ignore_store(struct kobject *kobj,
-+				     struct kobj_attribute *attr,
-+				     const char *buf, size_t count)
-+{
-+	char (*tmp)[WUSF_NAME_LEN];
-+	unsigned long flags;
-+	int cnt, i;
-+
-+	tmp = kcalloc(WUSF_MAX_ENTRIES, WUSF_NAME_LEN, GFP_KERNEL);
-+	if (!tmp)
-+		return -ENOMEM;
-+
-+	cnt = wusf_parse_entries(buf, count, tmp, WUSF_MAX_ENTRIES);
-+	if (cnt < 0) {
-+		kfree(tmp);
-+		return cnt;
-+	}
-+
-+	spin_lock_irqsave(&wusf_lock, flags);
-+	if (wusf_count + cnt > WUSF_MAX_ENTRIES) {
-+		spin_unlock_irqrestore(&wusf_lock, flags);
-+		kfree(tmp);
-+		return -ENOSPC;
-+	}
-+	for (i = 0; i < cnt; i++) {
-+		bool dup = false;
-+		int j;
-+
-+		for (j = 0; j < wusf_count; j++) {
-+			if (!strcmp(wusf_entries[j], tmp[i])) {
-+				dup = true;
-+				break;
-+			}
-+		}
-+		if (!dup)
-+			strscpy(wusf_entries[wusf_count++], tmp[i],
-+				WUSF_NAME_LEN);
-+	}
-+	spin_unlock_irqrestore(&wusf_lock, flags);
-+
-+	kfree(tmp);
-+	return count;
-+}
-+
-+static struct kobj_attribute wusf_enabled_attr =
-+	__ATTR(enabled, 0644, wusf_enabled_show, wusf_enabled_store);
-+static struct kobj_attribute wusf_ignore_list_attr =
-+	__ATTR(ignore_list, 0644, wusf_ignore_list_show, wusf_ignore_list_store);
-+static struct kobj_attribute wusf_add_ignore_attr =
-+	__ATTR(add_ignore, 0200, NULL, wusf_add_ignore_store);
-+
-+static struct attribute *wusf_attrs[] = {
-+	&wusf_enabled_attr.attr,
-+	&wusf_ignore_list_attr.attr,
-+	&wusf_add_ignore_attr.attr,
-+	NULL,
-+};
-+
-+static const struct attribute_group wusf_attr_group = {
-+	.attrs = wusf_attrs,
-+};
-+
-+static int __init wusf_init(void)
-+{
-+	struct kobject *kobj;
-+
-+	kobj = kobject_create_and_add("suspend_wakeup_filter", kernel_kobj);
-+	if (!kobj)
-+		return -ENOMEM;
-+
-+	if (sysfs_create_group(kobj, &wusf_attr_group)) {
-+		kobject_put(kobj);
-+		return -ENOMEM;
-+	}
-+	return 0;
-+}
-+late_initcall(wusf_init);
 +
  /**
   * wakeup_source_report_event - Report wakeup event using the given source.
   * @ws: Wakeup source to report the event for.
   * @hard: If set, abort suspends in progress and wake up from suspend-to-idle.
 + *
-+ * Return: %true if the event was processed normally, %false if the source
-+ * is filtered and only its event counter was updated.
++ * Return: %true if the event was processed normally, %false if it was
++ * throttled and only the event/wakeup counters were updated.
   */
 -static void wakeup_source_report_event(struct wakeup_source *ws, bool hard)
 +static bool wakeup_source_report_event(struct wakeup_source *ws, bool hard)
  {
-+	if (wusf_is_filtered(ws)) {
++	if (!pm_wakeup_throttle_allow(ws)) {
 +		ws->event_count++;
++		/* This is racy, but the counter is approximate anyway. */
++		if (events_check_enabled)
++			ws->wakeup_count++;
 +		return false;
 +	}
 +
  	ws->event_count++;
  	/* This is racy, but the counter is approximate anyway. */
  	if (events_check_enabled)
-@@ -595,6 +852,8 @@
+@@ -595,6 +703,8 @@
  
  	if (hard)
  		pm_system_wakeup();
@@ -288,7 +139,7 @@
  }
  
  /**
-@@ -612,9 +871,10 @@
+@@ -612,9 +722,10 @@
  
  	spin_lock_irqsave(&ws->lock, flags);
  
@@ -302,7 +153,7 @@
  
  	spin_unlock_irqrestore(&ws->lock, flags);
  }
-@@ -800,7 +1060,8 @@
+@@ -800,7 +911,8 @@
  
  	spin_lock_irqsave(&ws->lock, flags);
  
