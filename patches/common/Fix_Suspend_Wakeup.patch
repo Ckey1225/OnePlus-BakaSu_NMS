@@ -91,7 +91,7 @@
 +		return true;
 +
 +	/* Sources already active keep the original behavior. */
-+	if (READ_ONCE(ws->active))
++	if (ws->active)
 +		return true;
 +
 +	window_ns = (u64)ms * NSEC_PER_MSEC;
