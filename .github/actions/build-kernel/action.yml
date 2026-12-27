@@ -2334,20 +2334,6 @@ runs:
         echo "✅ ADIOS I/O scheduler setup completed"
         echo "::endgroup::"
 
-    - name: Apply Wakeup Throttle Patch
-      shell: bash
-      run: |
-        set -euo pipefail
-        echo "::group::Apply wakeup throttle patch"
-        cd "$COMMON_KERNEL_FOLDER"
-        if patch -p1 -R --dry-run -s -f -F0 < "$GITHUB_WORKSPACE/patches/common/Fix_Suspend_Wakeup.patch" >/dev/null 2>&1; then
-          echo "Suspend wakeup filter patch already applied"
-        else
-          patch -p1 -F0 -s --no-backup-if-mismatch < "$GITHUB_WORKSPACE/patches/common/Fix_Suspend_Wakeup.patch"
-        fi
-        grep -q "pm_wakeup_throttle_enable" drivers/base/power/wakeup.c
-        echo "::endgroup::"
-
     - name: Build Kernel
       id: build_kernel_step
       shell: bash
