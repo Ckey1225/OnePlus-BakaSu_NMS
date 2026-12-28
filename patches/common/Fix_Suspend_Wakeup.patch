@@ -8,7 +8,7 @@
  #include <linux/wakeup_reason.h>
  #include <trace/events/power.h>
  
-@@ -578,13 +579,120 @@
+@@ -578,13 +579,121 @@
  	trace_wakeup_source_activate(ws->name, cec);
  }
  
