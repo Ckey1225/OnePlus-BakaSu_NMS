@@ -46,6 +46,7 @@
 +	"IPA_CLIENT_APPS_WAN_COAL_CONS",
 +	"IPA_WS",
 +	"qrtr_ws_srv*",
++	"qrtr_ws_cmd*",
 +};
 +
 +static bool pm_wakeup_throttle_match(const char *name)

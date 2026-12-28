@@ -1423,6 +1423,29 @@ runs:
         fi
         echo "::endgroup::"
 
+    - name: Apply Power Saving Patches
+      if: ${{ env.OP_OPT != 'true' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "::group::Apply low-risk power saving patches"
+        cd "$COMMON_KERNEL_FOLDER"
+        for p in \
+          minimise_wakeup_time \
+          reduce_pci_pme_wakeups \
+          avoid_extra_s2idle_wake_attempts \
+          reduce_freeze_timeout; do
+          echo "Patching $p.patch"
+          patch -p1 -F3 --forward --no-backup-if-mismatch -s < "$KERNEL_PATCHES_FOLDER/common/$p.patch" \
+            || { echo "::error::Power saving patch failed: $p.patch"; exit 1; }
+        done
+        grep -qF 'pm_wakeup_event(dev, ktime_to_ms(min) + 1);' kernel/time/alarmtimer.c
+        grep -qF '#define PME_TIMEOUT 4000' drivers/pci/pci.c
+        grep -qF 'atomic_inc_return_relaxed(&pm_abort_suspend)' drivers/base/power/wakeup.c
+        grep -qF 'freeze_timeout_msecs = MSEC_PER_SEC;' kernel/power/process.c
+        echo "✅ Power saving patches applied"
+        echo "::endgroup::"
+
     - name: Apply Optimisation Patches
       if: ${{ env.OP_OPT == 'true' }}
       shell: bash
@@ -1848,6 +1871,7 @@ runs:
         CONFIG_DEBUG_SPINLOCK=n
         CONFIG_DEBUG_ATOMIC_SLEEP=n
         CONFIG_GDB_SCRIPTS=n
+        CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
         EOF
         # 5.15 and newer already have it; without it AES-GCM (IKEv2 VPN) hashes in plain C
         if [ "$KERNEL_VER" = 5.10 ]; then
@@ -2332,6 +2356,22 @@ runs:
         echo "EXTRA_REQUIRED_SYMS=${EXTRA_REQUIRED_SYMS:-} CONFIG_MQ_IOSCHED_ADIOS CONFIG_MQ_IOSCHED_DEFAULT_ADIOS" >> "$GITHUB_ENV"
 
         echo "✅ ADIOS I/O scheduler setup completed"
+        echo "::endgroup::"
+
+    - name: Apply Wakeup Throttle Patch
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "::group::Apply wakeup throttle patch"
+        cd "$COMMON_KERNEL_FOLDER"
+        if patch -p1 -R --dry-run -s -f -F0 < "$GITHUB_WORKSPACE/patches/common/Fix_Suspend_Wakeup.patch" >/dev/null 2>&1; then
+          echo "Suspend wakeup throttle patch already applied"
+        else
+          patch -p1 -F0 -s --no-backup-if-mismatch < "$GITHUB_WORKSPACE/patches/common/Fix_Suspend_Wakeup.patch"
+        fi
+        grep -q "pm_wakeup_throttle_enable" drivers/base/power/wakeup.c
+        grep -q '"qrtr_ws_cmd\*"' drivers/base/power/wakeup.c
+        echo "✅ Wakeup throttle patch applied"
         echo "::endgroup::"
 
     - name: Build Kernel
